@@ -8,7 +8,8 @@ on:
         type: boolean
         default: false
   schedule:
-    - cron: "17 18 * * *" # Daily data refresh: 03:17 JST
+    - cron: "0 23 * * *" # Daily data refresh: 08:00 JST
+    - cron: "0 9 * * *" # Daily data refresh: 18:00 JST
     - cron: "0 0 * * 3" # Weekly column: Wednesday 09:00 JST
   push:
     branches: [main]
