@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Three-stage researched newspaper-style weekly law reform article pipeline."""
-import datetime as dt, hashlib, json, os, re, urllib.request, urllib.error
+import datetime as dt, hashlib, json, os, re, time, urllib.request, urllib.error
 from pathlib import Path
 
 API="https://api.openai.com/v1/responses"
@@ -80,13 +80,23 @@ def ask(name,instructions,input_data,schema,search=True):
        "text":{"format":{"type":"json_schema","name":name,"strict":True,"schema":schema}},"max_output_tokens":16000}
     if search: p["tools"]=[{"type":"web_search"}]; p["include"]=["web_search_call.action.sources"]
     req=urllib.request.Request(API,data=json.dumps(p,ensure_ascii=False).encode(),headers={"Authorization":"Bearer "+os.environ["OPENAI_API_KEY"],"Content-Type":"application/json"})
-    try:
-        with urllib.request.urlopen(req,timeout=240) as r:
-            result=json.loads(r.read().decode())
-    except urllib.error.HTTPError as exc:
-        detail=exc.read().decode("utf-8",errors="replace")
-        print(f"OpenAI API error in stage {name}: HTTP {exc.code}: {detail[:12000]}")
-        raise RuntimeError(f"OpenAI API request failed in stage {name} with HTTP {exc.code}") from exc
+    for attempt in range(6):
+        try:
+            with urllib.request.urlopen(req,timeout=240) as r:
+                result=json.loads(r.read().decode())
+            break
+        except urllib.error.HTTPError as exc:
+            detail=exc.read().decode("utf-8",errors="replace")
+            retryable=exc.code in (429,500,502,503,504)
+            if not retryable or attempt==5:
+                print(f"OpenAI API error in stage {name}: HTTP {exc.code}: {detail[:12000]}")
+                raise RuntimeError(f"OpenAI API request failed in stage {name} with HTTP {exc.code}") from exc
+            retry_after=exc.headers.get("Retry-After")
+            match=re.search(r"try again in ([0-9.]+)s",detail,re.I)
+            delay=float(retry_after) if retry_after else (float(match.group(1)) if match else min(60,5*(2**attempt)))
+            delay=max(1,min(90,delay+1))
+            print(f"OpenAI API transient HTTP {exc.code} in stage {name}; retry {attempt+1}/5 after {delay:.1f}s.")
+            time.sleep(delay)
     if result.get("status")!="completed": raise RuntimeError(name+" incomplete: "+str(result.get("status")))
     out="".join(part.get("text","") for item in result.get("output",[]) if item.get("type")=="message" for part in item.get("content",[]) if part.get("type")=="output_text")
     if not out: raise RuntimeError(name+" returned no output")
