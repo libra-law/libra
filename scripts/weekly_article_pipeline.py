@@ -7,11 +7,20 @@ API="https://api.openai.com/v1/responses"
 MODEL=os.getenv("OPENAI_MODEL","gpt-6.2-sol")
 JST=dt.timezone(dt.timedelta(hours=9))
 today=dt.datetime.now(JST).date()
-if os.getenv("GITHUB_EVENT_NAME")=="schedule" and (os.getenv("GITHUB_EVENT_SCHEDULE")!="0 0 * * 3" or today.weekday()!=2):
-    print("Not the Wednesday weekly slot; skip."); raise SystemExit(0)
+if os.getenv("GITHUB_EVENT_NAME")=="schedule" and today.weekday()!=2:
+    print("Not Wednesday in Japan; skip weekly generation."); raise SystemExit(0)
 if os.getenv("GITHUB_EVENT_NAME")=="workflow_dispatch" and os.getenv("FORCE_WEEKLY","").lower()!="true":
     print("Manual run without generate_weekly=true; skip."); raise SystemExit(0)
 if not os.getenv("OPENAI_API_KEY"): raise SystemExit("OPENAI_API_KEY is not configured")
+# Avoid duplicate API calls when both daily schedules run on Wednesday.
+archive_path=Path("data/columns/index.json")
+if os.getenv("GITHUB_EVENT_NAME")=="schedule" and archive_path.exists():
+    try:
+        existing=json.loads(archive_path.read_text(encoding="utf-8")).get("issues",[])
+        if any(x.get("id")==today.isoformat() for x in existing):
+            print("Weekly issue already exists for",today.isoformat(),"; skip duplicate generation."); raise SystemExit(0)
+    except (json.JSONDecodeError, OSError):
+        pass
 
 source=json.loads(Path("data/updates.json").read_text(encoding="utf-8"))
 start7=today-dt.timedelta(days=6); start30=today-dt.timedelta(days=29)
